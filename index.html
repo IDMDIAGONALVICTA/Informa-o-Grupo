@@ -2374,5 +2374,97 @@ const vsoMedio = estoqueVGV > 0 ? (realVGV / estoqueVGV * 100) : 0;
     document.addEventListener('DOMContentLoaded', init);
   } else { init(); }
 })();
-</script></body>
+</script>
+<!-- OVERRIDE: Estoque padrão = último mês com valores (VGV e Qtd) quando nenhum mês estiver filtrado -->
+<script>
+(function(){
+  // Usa o mapeamento existente se disponível; senão, define um fallback
+  function mesIndexBr(nome){
+    if (window.__estoqueRules && typeof window.__estoqueRules.mesIndexBr === 'function'){
+      return window.__estoqueRules.mesIndexBr(nome);
+    }
+    const mapa = {"Janeiro":1,"Fevereiro":2,"Março":3,"Abril":4,"Maio":5,"Junho":6,"Julho":7,"Agosto":8,"Setembro":9,"Outubro":10,"Novembro":11,"Dezembro":12};
+    return mapa[nome] || null;
+  }
+  function sumFor(data, ano, mes, field){
+    return data
+      .filter(r => String(r["Ano"])==String(ano) && r["Mês"]===mes)
+      .reduce((s,r)=> s + (+r[field] || 0), 0);
+  }
+  function latestMonthWithValue(data, field){
+    // agrega por (Ano,Mês), filtra >0 e pega o mais recente
+    const map = new Map();
+    data.forEach(r=>{
+      const key = r["Ano"]+"|"+r["Mês"];
+      const v = (+r[field] || 0);
+      map.set(key, (map.get(key)||0) + v);
+    });
+    const items = Array.from(map.entries()).map(([k,sum])=>{
+      const [a,m] = k.split("|");
+      return { ano: parseInt(a,10), mes: m, mesNum: mesIndexBr(m) || 0, sum };
+    }).filter(it=>it.sum>0)
+      .sort((x,y)=> (x.ano - y.ano) || (x.mesNum - y.mesNum));
+    if (!items.length) return {ano:null, mes:null, total:0};
+    const last = items[items.length-1];
+    return { ano: last.ano, mes: last.mes, total: sumFor(data, last.ano, last.mes, field) };
+  }
+
+  // Mantém a API original mas troca o comportamento quando NÃO há filtro de mês
+  window.getEstoqueVGVForFilters = function(selectedAno, selectedMeses, extraFilterFn){
+    const base = Array.isArray(window.allData) ? window.allData : [];
+    const data = extraFilterFn ? base.filter(extraFilterFn) : base;
+
+    // Se existem meses selecionados, respeita a regra já usada (estoqueMeses)
+    if (selectedMeses && selectedMeses.length >= 1){
+      if (window.__estoqueRules && typeof window.__estoqueRules.estoqueMeses === 'function'){
+        if (selectedAno){
+          return window.__estoqueRules.estoqueMeses(data, selectedAno, selectedMeses);
+        } else {
+          // Somar por ano quando nenhum ano estiver marcado
+          const anos = Array.from(new Set(data.map(r=>r["Ano"]).filter(x=>x!=null)));
+          return anos.reduce((acc, ano)=> acc + window.__estoqueRules.estoqueMeses(data, ano, selectedMeses), 0);
+        }
+      }
+    }
+
+    // Sem filtro de MÊS: pegar o último mês COM VALORES, respeitando filtro de ano (se houver)
+    const scoped = selectedAno ? data.filter(r => String(r["Ano"])===String(selectedAno)) : data;
+    const res = latestMonthWithValue(scoped, "Estoque VGV");
+    return res.total || 0;
+  };
+
+  window.getEstoqueQtdForFilters = function(selectedAno, selectedMeses, extraFilterFn){
+    const base = Array.isArray(window.allData) ? window.allData : [];
+    const data = extraFilterFn ? base.filter(extraFilterFn) : base;
+
+    // Se existem meses selecionados, manter a mesma regra de meses da versão anterior
+    if (selectedMeses && selectedMeses.length >= 1){
+      // Implementa uma versão simples: soma o 1º e o "próximo" mês conforme regra anterior (ou só 1 mês, se único)
+      const ord = selectedMeses.slice().sort((a,b)=>(mesIndexBr(a)||99)-(mesIndexBr(b)||99));
+      if (ord.length === 1){
+        const m = ord[0];
+        return data.filter(r => (!selectedAno || String(r["Ano"])===String(selectedAno)) && r["Mês"]===m)
+                   .reduce((s,r)=> s + (+r["Estoque Qtd"] || 0), 0);
+      } else {
+        const first = ord[0], last = ord[ord.length-1];
+        // tenta mês seguinte ao último
+        const nextNum = (mesIndexBr(last)||0) + 1;
+        const nextMonth = nextNum <= 12 ? (["","Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"][nextNum]) : null;
+        const scope = selectedAno ? data.filter(r=>String(r["Ano"])===String(selectedAno)) : data;
+        const somaFirst = scope.filter(r => r["Mês"]===first).reduce((s,r)=> s + (+r["Estoque Qtd"]||0), 0);
+        const somaNext  = nextMonth
+          ? scope.filter(r => r["Mês"]===nextMonth).reduce((s,r)=> s + (+r["Estoque Qtd"]||0), 0)
+          : scope.filter(r => r["Mês"]===last).reduce((s,r)=> s + (+r["Estoque Qtd"]||0), 0);
+        return (somaFirst + somaNext)/2.0;
+      }
+    }
+
+    // Sem filtro de MÊS: pegar o último mês COM VALORES, respeitando filtro de ano (se houver)
+    const scoped = selectedAno ? data.filter(r => String(r["Ano"])===String(selectedAno)) : data;
+    const res = latestMonthWithValue(scoped, "Estoque Qtd");
+    return res.total || 0;
+  };
+})();
+</script>
+</body>
 </html>
